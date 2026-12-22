@@ -1,6 +1,6 @@
-name: Build RSCode - Arch Zen 3 (5600GT)
+#name: Build RSCode - Arch Zen 3 (5600GT)
 
-on:
+#on:
   workflow_dispatch:
     inputs:
       rscode_ref:
