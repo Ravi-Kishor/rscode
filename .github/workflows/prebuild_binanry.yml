@@ -9,9 +9,9 @@ on:
         default: "latest"
         type: string
       drop_bundled_bun:
-        description: "Remove bundled bun and depend on system bun"
+        description: "Remove bundled bun and require native Arch bun (default: true)"
         required: false
-        default: false
+        default: true
         type: boolean
   # Uncomment to auto-check upstream releases every 12 hours:
   # schedule:
@@ -188,13 +188,14 @@ jobs:
           ASSET_URL: ${{ steps.meta.outputs.asset_url }}
           ASSET_DIGEST: ${{ steps.meta.outputs.asset_digest }}
           UPSTREAM_TAG: ${{ steps.meta.outputs.upstream_tag }}
-          DROP_BUN: ${{ inputs.drop_bundled_bun || false }}
+          DROP_BUN: ${{ inputs.drop_bundled_bun }}
         run: |
           set -euo pipefail
           PKGROOT="/tmp/pkgroot"
           TMP_PACMAN="/tmp/upstream.pacman"
           RUNNER_UID="$(id -u)"
           RUNNER_GID="$(id -g)"
+          DROP_BUN="${DROP_BUN:-true}"
 
           # 1. Download upstream .pacman and verify GitHub SHA256 digest if present
           curl -fSL -o "${TMP_PACMAN}" "${ASSET_URL}"
@@ -245,7 +246,7 @@ jobs:
             exit 1
           fi
 
-          # 5. Optional: remove bundled bun binary next to rscode
+          # 5. Force use of native Arch bun by default: remove any bundled bun binary
           APP_DIR="$(dirname "${MAIN_BIN}")"
           BUN_DEP=""
           if [[ "${DROP_BUN}" == "true" ]]; then
@@ -328,9 +329,9 @@ jobs:
             echo "size = ${PKG_SIZE}"
             sudo grep -Ev '^(pkgname|pkgbase|pkgdesc|builddate|packager|size) = ' "${PKGROOT}/.PKGINFO"
             echo "provides = rscode"
-            echo "conflicts = rscode"
-            echo "conflicts = rscode-bin"
-            echo "conflicts = rscode-git"
+            echo "conflict = rscode"
+            echo "conflict = rscode-bin"
+            echo "conflict = rscode-git"
             [[ -n "${BUN_DEP}" ]] && echo "${BUN_DEP}"
           } | awk '!seen[$0]++' | sudo tee "${PKGROOT}/.PKGINFO.new" > /dev/null
           sudo mv "${PKGROOT}/.PKGINFO.new" "${PKGROOT}/.PKGINFO"
