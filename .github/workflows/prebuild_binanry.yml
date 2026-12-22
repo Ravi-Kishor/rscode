@@ -13,9 +13,8 @@ on:
         required: false
         default: true
         type: boolean
-  # Uncomment to auto-check upstream releases every 12 hours:
-   schedule:
-     - cron: "0 */48 * * *"
+  schedule:
+    - cron: "0 0 */2 * *"
 
 permissions:
   contents: write
