@@ -1,0 +1,374 @@
+name: Repack RSCode - Arch (Custom Icon + Desktop)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Upstream rokartur/rscode release tag (or 'latest')"
+        required: false
+        default: "latest"
+        type: string
+      drop_bundled_bun:
+        description: "Remove bundled bun and depend on system bun"
+        required: false
+        default: false
+        type: boolean
+  # Uncomment to auto-check upstream releases every 12 hours:
+  # schedule:
+  #   - cron: "0 */12 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repack-arch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Install repack tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            binutils curl file jq libarchive-tools librsvg2-bin zstd
+
+      - name: Fetch latest upstream .pacman asset metadata
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQ_TAG: ${{ inputs.release_tag || 'latest' }}
+        run: |
+          set -euo pipefail
+          if [[ "${REQ_TAG}" == "latest" ]]; then
+            API_URL="https://api.github.com/repos/rokartur/rscode/releases/latest"
+          else
+            API_URL="https://api.github.com/repos/rokartur/rscode/releases/tags/${REQ_TAG}"
+          fi
+
+          curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            "${API_URL}" > /tmp/release.json
+
+          TAG_NAME="$(jq -r '.tag_name // empty' /tmp/release.json)"
+          ASSET_URL="$(jq -r '([.assets[] | select(.name | test("linux-x64\\.pacman$"))] | first // empty).browser_download_url // empty' /tmp/release.json)"
+          ASSET_NAME="$(jq -r '([.assets[] | select(.name | test("linux-x64\\.pacman$"))] | first // empty).name // empty' /tmp/release.json)"
+          ASSET_DIGEST="$(jq -r '([.assets[] | select(.name | test("linux-x64\\.pacman$"))] | first // empty).digest // empty' /tmp/release.json)"
+
+          if [[ -z "${TAG_NAME}" || -z "${ASSET_URL}" ]]; then
+            echo "::error::Could not find linux-x64.pacman asset for tag '${REQ_TAG}'"
+            exit 1
+          fi
+
+          REL_TAG="v${TAG_NAME#v}"
+          {
+            echo "upstream_tag=${TAG_NAME}"
+            echo "release_tag=${REL_TAG}"
+            echo "asset_url=${ASSET_URL}"
+            echo "asset_name=${ASSET_NAME}"
+            echo "asset_digest=${ASSET_DIGEST}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Write embedded rscode.svg icon
+        env:
+          RSCODE_ICON_SVG: |
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+              <defs>
+                <clipPath id="band1-clip">
+                  <path d="M 198 26.55 Q 182 19 171 30 L 26 175 Q 21.5 179.5 26 184 L 42 200 Q 46.5 204.5 51 200 L 180 71 L 198 71 Z"/>
+                </clipPath>
+                <clipPath id="band2-clip">
+                  <path d="M 198 229.45 Q 182 237 171 226 L 26 81 Q 21.5 76.5 26 72 L 42 56 Q 46.5 51.5 51 56 L 180 185 L 198 185 Z"/>
+                </clipPath>
+                <clipPath id="spine-clip">
+                  <path d="M 180 24.31 Q 188.08 21.87 198 26.55 L 224 38.8 Q 235 44 235 56 L 235 200 Q 235 212 224 217.2 L 198 229.45 Q 188.08 234.13 180 231.69 Z"/>
+                </clipPath>
+
+                <linearGradient id="band1-grad" gradientUnits="userSpaceOnUse" x1="28" y1="192" x2="184" y2="42">
+                  <stop offset="0%" stop-color="#004A88"/>
+                  <stop offset="55%" stop-color="#0063B2"/>
+                  <stop offset="100%" stop-color="#0A79CA"/>
+                </linearGradient>
+
+                <linearGradient id="band2-grad" gradientUnits="userSpaceOnUse" x1="30" y1="62" x2="186" y2="224">
+                  <stop offset="0%" stop-color="#24A0F8"/>
+                  <stop offset="52%" stop-color="#0E82DA"/>
+                  <stop offset="100%" stop-color="#0061B0"/>
+                </linearGradient>
+
+                <linearGradient id="spine-grad" gradientUnits="userSpaceOnUse" x1="180" y1="22" x2="234" y2="232">
+                  <stop offset="0%" stop-color="#44C3FF"/>
+                  <stop offset="46%" stop-color="#1F9CF0"/>
+                  <stop offset="100%" stop-color="#0D7BD4"/>
+                </linearGradient>
+
+                <linearGradient id="cross-bl" gradientUnits="userSpaceOnUse" x1="85.5" y1="140.5" x2="70.5" y2="155.5">
+                  <stop offset="0%" stop-color="#001226" stop-opacity="0.54"/>
+                  <stop offset="55%" stop-color="#001936" stop-opacity="0.20"/>
+                  <stop offset="100%" stop-color="#001936" stop-opacity="0"/>
+                </linearGradient>
+
+                <linearGradient id="cross-tr" gradientUnits="userSpaceOnUse" x1="110.5" y1="115.5" x2="125.5" y2="100.5">
+                  <stop offset="0%" stop-color="#001226" stop-opacity="0.56"/>
+                  <stop offset="55%" stop-color="#001936" stop-opacity="0.22"/>
+                  <stop offset="100%" stop-color="#001936" stop-opacity="0"/>
+                </linearGradient>
+
+                <linearGradient id="spine-ao" gradientUnits="userSpaceOnUse" x1="180" y1="0" x2="157" y2="0">
+                  <stop offset="0%" stop-color="#001224" stop-opacity="0.40"/>
+                  <stop offset="55%" stop-color="#001A33" stop-opacity="0.14"/>
+                  <stop offset="100%" stop-color="#001A33" stop-opacity="0"/>
+                </linearGradient>
+
+                <linearGradient id="spine-sheen" gradientUnits="userSpaceOnUse" x1="180" y1="24" x2="230" y2="122">
+                  <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+                  <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+                </linearGradient>
+
+                <linearGradient id="spine-rim" gradientUnits="userSpaceOnUse" x1="180" y1="22" x2="235" y2="162">
+                  <stop offset="0%" stop-color="#D6F3FF" stop-opacity="0.70"/>
+                  <stop offset="45%" stop-color="#80D8FF" stop-opacity="0.28"/>
+                  <stop offset="100%" stop-color="#80D8FF" stop-opacity="0"/>
+                </linearGradient>
+
+                <linearGradient id="band2-rim" gradientUnits="userSpaceOnUse" x1="47" y1="52" x2="178" y2="183">
+                  <stop offset="0%" stop-color="#C8EEFF" stop-opacity="0.52"/>
+                  <stop offset="45%" stop-color="#7CD1FF" stop-opacity="0.18"/>
+                  <stop offset="100%" stop-color="#7CD1FF" stop-opacity="0"/>
+                </linearGradient>
+
+                <linearGradient id="band1-rim" gradientUnits="userSpaceOnUse" x1="25" y1="176" x2="171" y2="30">
+                  <stop offset="0%" stop-color="#8AD6FF" stop-opacity="0.34"/>
+                  <stop offset="60%" stop-color="#58BFFF" stop-opacity="0.10"/>
+                  <stop offset="100%" stop-color="#58BFFF" stop-opacity="0"/>
+                </linearGradient>
+              </defs>
+
+              <g transform="translate(-1.35, 0)">
+                <g clip-path="url(#band1-clip)">
+                  <path d="M 198 26.55 Q 182 19 171 30 L 26 175 Q 21.5 179.5 26 184 L 42 200 Q 46.5 204.5 51 200 L 180 71 L 198 71 Z" fill="url(#band1-grad)"/>
+                  <polygon points="73,128 98,153 83,168 58,143" fill="url(#cross-bl)"/>
+                  <polygon points="98,103 123,128 138,113 113,88" fill="url(#cross-tr)"/>
+                  <rect x="157" y="18" width="24" height="56" fill="url(#spine-ao)"/>
+                  <path d="M 25 176 L 171 30" fill="none" stroke="url(#band1-rim)" stroke-width="2.2"/>
+                </g>
+
+                <g clip-path="url(#band2-clip)">
+                  <path d="M 198 229.45 Q 182 237 171 226 L 26 81 Q 21.5 76.5 26 72 L 42 56 Q 46.5 51.5 51 56 L 180 185 L 198 185 Z" fill="url(#band2-grad)"/>
+                  <rect x="157" y="182" width="24" height="56" fill="url(#spine-ao)"/>
+                  <path d="M 47 52 L 180 185" fill="none" stroke="url(#band2-rim)" stroke-width="2.4"/>
+                </g>
+
+                <g clip-path="url(#spine-clip)">
+                  <path d="M 180 24.31 Q 188.08 21.87 198 26.55 L 224 38.8 Q 235 44 235 56 L 235 200 Q 235 212 224 217.2 L 198 229.45 Q 188.08 234.13 180 231.69 Z" fill="url(#spine-grad)"/>
+                  <polygon points="180,22 236,50 236,134 180,82" fill="url(#spine-sheen)"/>
+                  <path d="M 180 24.31 Q 188.08 21.87 198 26.55 L 224 38.8 Q 235 44 235 56 L 235 162" fill="none" stroke="url(#spine-rim)" stroke-width="2.4"/>
+                  <path d="M 235 186 L 235 200 Q 235 212 224 217.2 L 198 229.45 Q 188.08 234.13 180 231.69" fill="none" stroke="#003B6E" stroke-opacity="0.28" stroke-width="2.2"/>
+                  <line x1="180.75" y1="25" x2="180.75" y2="231" stroke="#C8EEFF" stroke-opacity="0.26" stroke-width="1.2"/>
+                </g>
+              </g>
+            </svg>
+        run: |
+          set -euo pipefail
+          mkdir -p .ci-assets dist
+          printf '%s' "$RSCODE_ICON_SVG" > .ci-assets/rscode.svg
+          test -s .ci-assets/rscode.svg
+          for sz in 32 48 64 128 256 512; do
+            rsvg-convert -w "${sz}" -h "${sz}" \
+              .ci-assets/rscode.svg -o ".ci-assets/rscode-${sz}.png"
+          done
+
+      - name: Download, strip, inject icon & desktop, repack .pkg.tar.zst
+        env:
+          ASSET_URL: ${{ steps.meta.outputs.asset_url }}
+          ASSET_DIGEST: ${{ steps.meta.outputs.asset_digest }}
+          UPSTREAM_TAG: ${{ steps.meta.outputs.upstream_tag }}
+          DROP_BUN: ${{ inputs.drop_bundled_bun || false }}
+        run: |
+          set -euo pipefail
+          PKGROOT="/tmp/pkgroot"
+          TMP_PACMAN="/tmp/upstream.pacman"
+          RUNNER_UID="$(id -u)"
+          RUNNER_GID="$(id -g)"
+
+          # 1. Download upstream .pacman and verify GitHub SHA256 digest if present
+          curl -fSL -o "${TMP_PACMAN}" "${ASSET_URL}"
+          if [[ "${ASSET_DIGEST}" =~ ^sha256:([0-9a-f]{64})$ ]]; then
+            echo "${BASH_REMATCH[1]}  ${TMP_PACMAN}" | sha256sum -c -
+          fi
+
+          # 2. Extract preserving permissions/symlinks
+          sudo rm -rf "${PKGROOT}"
+          sudo mkdir -p "${PKGROOT}"
+          sudo bsdtar -xpf "${TMP_PACMAN}" -C "${PKGROOT}"
+          if [[ ! -f "${PKGROOT}/.PKGINFO" ]]; then
+            echo "::error::Extracted archive is missing .PKGINFO"
+            exit 1
+          fi
+
+          # 3. Locate main rscode ELF binary dynamically (no SIGPIPE on find)
+          MAIN_BIN=""
+          while IFS= read -r -d '' f; do
+            if [[ -z "${MAIN_BIN}" ]] && file -b "$f" | grep -q '^ELF '; then
+              MAIN_BIN="$f"
+            fi
+          done < <(sudo find "${PKGROOT}" -type f -name 'rscode' -executable -print0)
+
+          if [[ -z "${MAIN_BIN}" ]]; then
+            echo "::error::Could not locate ELF rscode binary inside package"
+            exit 1
+          fi
+          echo "Main ELF binary: ${MAIN_BIN}"
+
+          # 4. Strip debug/symbol/comment/build-id sections (skip bundled bun)
+          sudo strip --strip-all "${MAIN_BIN}"
+          sudo objcopy --remove-section=.comment --remove-section=.note.gnu.build-id "${MAIN_BIN}"
+
+          sudo find "${PKGROOT}" -type f \( -name "*.so" -o -name "*.so.*" -o -name "*.node" \) \
+            -exec strip --strip-unneeded {} + 2>/dev/null || true
+
+          sudo find "${PKGROOT}" -type f \( \
+            -name "*.map" -o -name "*.pdb" -o -name "*.a" -o -name "*.o" \
+            -o -iname "README*" -o -iname "CHANGELOG*" \
+          \) -delete
+
+          sudo find "${PKGROOT}" -type f \( -name "nls.messages.*.json" -o -name "package.nls.*.json" \) \
+            ! -iregex ".*\.\(en\|en-us\|en-gb\)\.json$" -delete
+
+          if readelf -S "${MAIN_BIN}" | grep -qE "\.debug_|\.symtab|\.comment|\.note\.gnu\.build-id"; then
+            echo "::error::Unexpected debug, symbol, comment, or build-id sections remain in rscode"
+            exit 1
+          fi
+
+          # 5. Optional: remove bundled bun binary next to rscode
+          APP_DIR="$(dirname "${MAIN_BIN}")"
+          BUN_DEP=""
+          if [[ "${DROP_BUN}" == "true" ]]; then
+            sudo rm -f "${APP_DIR}/bun"
+            BUN_DEP="depend = bun"
+          fi
+
+          # 6. Preserve upstream Exec= path/flags, replace .desktop cleanly
+          EXEC_CMD="/usr/bin/rscode %F"
+          EXISTING_DESKTOP=""
+          if [[ -d "${PKGROOT}/usr/share/applications" ]]; then
+            EXISTING_DESKTOP="$(sudo find "${PKGROOT}/usr/share/applications" -maxdepth 1 -type f -name '*.desktop' | sort | awk 'NR==1')"
+          fi
+          if [[ -n "${EXISTING_DESKTOP}" ]]; then
+            UP_EXEC="$(sudo awk -F= '/^Exec=/{sub(/^Exec=/, ""); print; exit}' "${EXISTING_DESKTOP}" || true)"
+            if [[ -n "${UP_EXEC}" ]]; then
+              EXEC_CMD="${UP_EXEC}"
+            fi
+            sudo rm -f "${PKGROOT}/usr/share/applications/"*.desktop
+          elif [[ ! -e "${PKGROOT}/usr/bin/rscode" ]]; then
+            EXEC_CMD="${MAIN_BIN#${PKGROOT}} %F"
+          fi
+
+          sudo mkdir -p "${PKGROOT}/usr/share/applications"
+          printf "%s\n" \
+            "[Desktop Entry]" \
+            "Name=RSCode" \
+            "Comment=Visual Studio Code rebuilt in Rust and GPUI" \
+            "Exec=${EXEC_CMD}" \
+            "Icon=rscode" \
+            "Terminal=false" \
+            "Type=Application" \
+            "Categories=Development;IDE;TextEditor;" \
+            "MimeType=text/plain;inode/directory;" \
+            "StartupWMClass=com.rokartur.rscode" \
+            | sudo tee "${PKGROOT}/usr/share/applications/rscode.desktop" > /dev/null
+
+          # 7. Clear old system/pixmap icons, install embedded SVG + PNGs everywhere
+          if [[ -d "${PKGROOT}/usr/share/icons" ]]; then
+            sudo find "${PKGROOT}/usr/share/icons" -type f \( -name 'rscode.*' -o -name 'code.*' \) -delete
+          fi
+          if [[ -d "${PKGROOT}/usr/share/pixmaps" ]]; then
+            sudo find "${PKGROOT}/usr/share/pixmaps" -type f \( -name 'rscode.*' -o -name 'code.*' \) -delete
+          fi
+
+          sudo install -Dm644 .ci-assets/rscode.svg \
+            "${PKGROOT}/usr/share/icons/hicolor/scalable/apps/rscode.svg"
+          for sz in 32 48 64 128 256 512; do
+            sudo install -Dm644 ".ci-assets/rscode-${sz}.png" \
+              "${PKGROOT}/usr/share/icons/hicolor/${sz}x${sz}/apps/rscode.png"
+          done
+
+          # Overwrite any bundled internal Linux icons (code.png/rscode.png/code.svg/rscode.svg)
+          while IFS= read -r -d '' f; do
+            sudo install -Dm644 .ci-assets/rscode-512.png "$f"
+          done < <(sudo find "${PKGROOT}" -path '*/resources/linux/*' -type f \( -name 'code.png' -o -name 'rscode.png' \) -print0)
+
+          while IFS= read -r -d '' f; do
+            sudo install -Dm644 .ci-assets/rscode.svg "$f"
+          done < <(sudo find "${PKGROOT}" -path '*/resources/linux/*' -type f \( -name 'code.svg' -o -name 'rscode.svg' \) -print0)
+
+          # 8. Refresh .PKGINFO (preserve upstream deps/optdeps/pkgver)
+          UP_PKGVER="$(sudo awk -F' = ' '/^pkgver = /{print $2; exit}' "${PKGROOT}/.PKGINFO" || true)"
+          if [[ -z "${UP_PKGVER}" ]]; then
+            UP_PKGVER="$(printf '%s' "${UPSTREAM_TAG#v}" | tr '-' '_')-1"
+          fi
+          PKGNAME="rscode-repack"
+          PKGFILE="${PKGNAME}-${UP_PKGVER}-x86_64.pkg.tar.zst"
+
+          sudo chown -R 0:0 "${PKGROOT}"
+          PKG_SIZE="$(sudo find "${PKGROOT}" -mindepth 1 -maxdepth 1 ! -name '.*' -exec du -sb {} + | awk '{sum+=$1} END {print sum+0}')"
+          BUILD_DATE="$(date -u +%s)"
+
+          {
+            echo "pkgname = ${PKGNAME}"
+            echo "pkgbase = ${PKGNAME}"
+            echo "pkgdesc = Visual Studio Code rebuilt in Rust + GPUI (repacked upstream binary, custom icon & stripped)"
+            echo "builddate = ${BUILD_DATE}"
+            echo "packager = R.K. CI"
+            echo "size = ${PKG_SIZE}"
+            sudo grep -Ev '^(pkgname|pkgbase|pkgdesc|builddate|packager|size) = ' "${PKGROOT}/.PKGINFO"
+            echo "provides = rscode"
+            echo "conflicts = rscode"
+            echo "conflicts = rscode-bin"
+            echo "conflicts = rscode-git"
+            [[ -n "${BUN_DEP}" ]] && echo "${BUN_DEP}"
+          } | awk '!seen[$0]++' | sudo tee "${PKGROOT}/.PKGINFO.new" > /dev/null
+          sudo mv "${PKGROOT}/.PKGINFO.new" "${PKGROOT}/.PKGINFO"
+          sudo rm -f "${PKGROOT}/.MTREE" "${PKGROOT}/.BUILDINFO"
+
+          # 9. Regenerate ALPM-MTREE v2 (.PKGINFO first) and compress with zstd
+          sudo bash -euxo pipefail -c '
+            cd "$1"
+            mapfile -t TOP_ITEMS < <(find . -mindepth 1 -maxdepth 1 ! -name ".*" -printf "%P\n" | LC_ALL=C sort)
+            META_ITEMS=(.PKGINFO)
+            [[ -f .INSTALL ]] && META_ITEMS+=(.INSTALL)
+            LANG=C bsdtar -czf .MTREE --format=mtree \
+              --options="!all,use-set,type,uid,gid,mode,time,size,sha256,link" \
+              "${META_ITEMS[@]}" "${TOP_ITEMS[@]}"
+            LANG=C bsdtar -cf - .MTREE "${META_ITEMS[@]}" "${TOP_ITEMS[@]}" | \
+              zstd -T0 --ultra -22 -o "$2"
+          ' _ "${PKGROOT}" "${GITHUB_WORKSPACE}/dist/${PKGFILE}"
+
+          sudo chown "${RUNNER_UID}:${RUNNER_GID}" "${GITHUB_WORKSPACE}/dist/${PKGFILE}"
+          ls -lh "${MAIN_BIN}" "${GITHUB_WORKSPACE}/dist/${PKGFILE}"
+          (cd "${GITHUB_WORKSPACE}/dist" && sha256sum "${PKGFILE}" > SHA256SUMS)
+
+      - name: Upload Arch package artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: rscode-repack-arch
+          path: |
+            dist/*.pkg.tar.zst
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.meta.outputs.release_tag }}
+          name: "RSCode ${{ steps.meta.outputs.release_tag }} (Arch Repack)"
+          files: |
+            dist/*.pkg.tar.zst
+            dist/SHA256SUMS
+          generate_release_notes: true
+          overwrite_files: true
